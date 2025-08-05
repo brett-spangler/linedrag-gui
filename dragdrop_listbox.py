@@ -6,15 +6,24 @@ class DragDropListbox(tk.Listbox):
         """Initialize the listbox with single selection mode."""
         kw['selectmode'] = tk.SINGLE
         super().__init__(master, kw)
-        self.bind('<Button-1>', self.setCurrent)
-        self.bind('<B1-Motion>', self.shiftSelection)
+        self.bind('<Button-1>', self.set_current)
+        self.bind('<B1-Motion>', self.shift_selection)
+        self.bind('<ButtonRelease-1>', self.on_drop)
         self.curIndex = None
 
-    def setCurrent(self, event):
+    def set_current(self, event):
         """Set the current index based on mouse click."""
         self.curIndex = self.nearest(event.y)
 
-    def shiftSelection(self, event):
+    def trigger_reordered_event(self):
+        """Trigger a custom event when the listbox is reordered."""
+        self.event_generate("<<ListboxReordered>>")
+
+    def on_drop(self, event):
+        """Fire event only after drop is complete."""
+        self.trigger_reordered_event()
+
+    def shift_selection(self, event):
         """Shift the selection based on mouse movement."""
         i = self.nearest(event.y)
         if i < self.curIndex:
@@ -38,6 +47,7 @@ class DragDropListbox(tk.Listbox):
                 self.delete(selected_index)
                 self.insert(selected_index - 1, item)
                 self.selection_set(selected_index - 1)
+        self.trigger_reordered_event()
 
     def move_down(self):
         """Move the selected item down in the listbox."""
@@ -49,3 +59,4 @@ class DragDropListbox(tk.Listbox):
                 self.delete(selected_index)
                 self.insert(selected_index + 1, item)
                 self.selection_set(selected_index + 1)
+        self.trigger_reordered_event()

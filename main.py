@@ -2,14 +2,22 @@ import tkinter as tk
 from tkinter import messagebox, filedialog, ttk
 from dragdrop_listbox import DragDropListbox
 from file_ops import load_file, save_file
+from undo_manager import UndoManager
+import logging
 
 class FileArrangerApp:
-	def __init__(self, root):
+	def __init__(self, root, log_level):
+		logging.basicConfig(
+			level=log_level,
+			format='[FileArrangerApp] %(levelname)s: %(message)s'
+		)
 		self.root = root
 		self.root.geometry("800x500")
 		self.root.title("File Arranger")
 		self.file_path = ["None"]
 		self.dark_mode_enabled = False
+
+		self.undo_manager = UndoManager(log_level=logging.DEBUG)
 
 		self.create_menubar()
 		self.setup_widgets()
@@ -28,31 +36,37 @@ class FileArrangerApp:
 		"""Create the menubar with file operations and help options."""
 		menubar = tk.Menu(self.root)
 
+		# File menu
 		file_menu = tk.Menu(menubar, tearoff=0)
 		file_menu.add_command(label="Load File", command=self.load_file, accelerator="Ctrl+O")
 		file_menu.add_command(label="Save File", command=self.save_file, accelerator="Ctrl+S")
 		file_menu.add_separator()
 		file_menu.add_command(label="Exit", command=self.root.quit)
-
 		menubar.add_cascade(label="File", menu=file_menu)
-
-		help_menu = tk.Menu(menubar, tearoff=0)
-		help_menu.add_command(label="How This Works", command=self.show_help)
-
-		menubar.add_cascade(label="Help", menu=help_menu)
-
-		view_menu = tk.Menu(menubar, tearoff=0)
-		view_menu.add_command(label="View Full Text", command=self.view_full_text)
-		view_menu.add_command(label="Toggle Dark Mode", command=self.toggle_dark_mode)
-
-		menubar.add_cascade(label="View", menu=view_menu)
-
-		self.root.config(menu=menubar)
-
-		# Bind shortcuts
 		self.root.bind("<Control-o>", lambda e: self.load_file())
 		self.root.bind("<Control-s>", lambda e: self.save_file())
 
+		# Edit menu
+		edit_menu = tk.Menu(menubar, tearoff=0)
+		edit_menu.add_command(label="Undo", command=self.perform_undo, accelerator="Ctrl+Z")
+		edit_menu.add_command(label="Redo", command=self.perform_redo, accelerator="Ctrl+Y")
+		menubar.add_cascade(label="Edit", menu=edit_menu)
+		self.root.bind("<Control-z>", lambda e: self.perform_undo())
+		self.root.bind("<Control-y>", lambda e: self.perform_redo())
+
+		# Help menu
+		help_menu = tk.Menu(menubar, tearoff=0)
+		help_menu.add_command(label="How This Works", command=self.show_help)
+		menubar.add_cascade(label="Help", menu=help_menu)
+
+		# View menu
+		view_menu = tk.Menu(menubar, tearoff=0)
+		view_menu.add_command(label="View Full Text", command=self.view_full_text)
+		view_menu.add_command(label="Toggle Dark Mode", command=self.toggle_dark_mode)
+		menubar.add_cascade(label="View", menu=view_menu)
+
+		self.root.config(menu=menubar)
+		
 	def show_help(self):
 		help_text = (
 			"📁 Load File: Opens a text file into the listbox.\n"
@@ -172,6 +186,7 @@ class FileArrangerApp:
 		"""Set up the main application widgets."""
 		self.listbox = DragDropListbox(self.root)
 		self.listbox.pack(fill=tk.BOTH, expand=True)
+		self.listbox.bind("<<ListboxReordered>>", lambda e: self.record_state())
 
 		self.move_up_button = tk.Button(self.root, text="Move Up", command=self.listbox.move_up)
 		self.move_up_button.pack(side=tk.LEFT, padx=10, pady=10)
@@ -196,7 +211,7 @@ class FileArrangerApp:
 		self.deleted_label.pack(pady=10)
 
 	def delete_line(self):
-		"""Delete the selected line from the listbox."""
+		self.undo_manager.record_state(self.get_current_state())
 		selected_index = self.listbox.curselection()
 		if selected_index:
 			deleted_line = self.listbox.get(selected_index)
@@ -204,7 +219,7 @@ class FileArrangerApp:
 			self.listbox.delete(selected_index)
 
 	def restore_line(self):
-		"""Restore a deleted line back to the listbox."""
+		self.undo_manager.record_state(self.get_current_state())
 		selected_index = self.deleted_listbox.curselection()
 		if selected_index:
 			restored_line = self.deleted_listbox.get(selected_index)
@@ -212,13 +227,40 @@ class FileArrangerApp:
 			self.deleted_listbox.delete(selected_index)
 
 	def load_file(self):
-		
 		load_file(self.listbox, self.label, self.file_path)
+		self.record_state()
 
 	def save_file(self):
 		save_file(self.listbox, self.label, self.file_path, self.root)
+	
+	def get_current_state(self):
+		return {
+			"main": [self.listbox.get(i) for i in range(self.listbox.size())],
+			"deleted": [self.deleted_listbox.get(i) for i in range(self.deleted_listbox.size())]
+		}
+	
+	def record_state(self):
+		self.undo_manager.record_state(self.get_current_state())
+
+	def set_state(self, state):
+		"""Set the listbox and deleted listbox to a specific state."""
+		self.listbox.delete(0, tk.END)
+		for line in state.get("main", []):
+			self.listbox.insert(tk.END, line)
+
+		self.deleted_listbox.delete(0, tk.END)
+		for line in state.get("deleted", []):
+			self.deleted_listbox.insert(tk.END, line)
+	
+	def perform_undo(self):
+		state = self.undo_manager.undo(self.get_current_state())
+		self.set_state(state)
+
+	def perform_redo(self):
+		state = self.undo_manager.redo(self.get_current_state())
+		self.set_state(state)
 
 if __name__ == "__main__":
 	root = tk.Tk()
-	app = FileArrangerApp(root)
+	app = FileArrangerApp(root, log_level=logging.DEBUG)
 	root.mainloop()
